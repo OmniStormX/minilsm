@@ -12,6 +12,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_executable(minilsm 
     src/main.cpp
+    src/skiplist.cpp
+    src/skipmap.cpp
+    src/mem_table.cpp
 )
 
 target_compile_options(minilsm PRIVATE
@@ -21,3 +24,7 @@ target_compile_options(minilsm PRIVATE
 )
 
 target_include_directories(minilsm PRIVATE ${PROJECT_SOURCE_DIR}/include)
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
