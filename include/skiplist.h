@@ -7,6 +7,7 @@ template<typename key, typename value>
 struct skip_node {
 
     using node_ptr = skip_node<key, value>*;
+    
     key key_;
     value value_;
     std::vector<std::atomic<node_ptr>> next;
@@ -42,9 +43,9 @@ template<
 >
 class skiplist {
 private:
-    using node_ptr = skip_node<key, value>*;
-    using node_ = skip_node<key, value>;
-    using guard_ = minilsm::ebr::epoch_manager<node_>::guard;
+    using node_ptr  =       skip_node<key, value>*;
+    using node_     =       skip_node<key, value>;
+    using guard_    =       minilsm::ebr::epoch_manager<node_>::guard;
     
     double p_ = 0.5;
 
@@ -63,53 +64,48 @@ public:
         p_ = _p;
     }
 
-    bool find(key _k, node_ptr* prev, node_ptr* next) {
-
-        node_ptr cur = &head;
-        
-        
-
-    }
-
     bool insert(key _k, value _v) {
-        node_ptr new_node = new node_(_k, _v, random_height());
-        node_ptr cur = &head;
-        node_ptr update[MAX_HEIGHT];
-        {
-            guard_ g;
-            // 注意 std::size_t 整数下溢。
-            for (std::size_t i = MAX_HEIGHT; i-- > 0;) {
-                node_ptr _next = cur->next[i].load();
-                while (_next != nullptr && _next->key_ < _k) {
-                    cur = _next;
-                    _next = cur->next[i].load();
-                }
-                update[i] = cur;
-            }
+        // node_ptr new_node = new node_(_k, _v, random_height());
+        // node_ptr cur = &head;
+        // node_ptr update[MAX_HEIGHT];
+        // {
+        //     guard_ g;
+        //     // 注意 std::size_t 整数下溢。
+        //     for (std::size_t i = MAX_HEIGHT; i-- > 0;) {
+        //         node_ptr _next = cur->next[i].load();
+        //         while (_next != nullptr && _next->key_ < _k) {
+        //             cur = _next;
+        //             _next = cur->next[i].load();
+        //         }
+        //         update[i] = cur;
+        //     }
             
-            for (std::size_t i = 0; i < new_node->next.size(); i++) {
-                new_node->next[i].store(update[i]->next[i].load());
-                update[i]->next[i].store(new_node);
-            }
-        }
+        //     for (std::size_t i = 0; i < new_node->next.size(); i++) {
+        //         new_node->next[i].store(update[i]->next[i].load());
+        //         update[i]->next[i].store(new_node);
+        //     }
+        // }
     }
 
     bool erase(key _k) {
-        node_ptr cur = &head;
-        guard_ g;
-        node_ptr update[MAX_HEIGHT];
-        for (std::size_t i = MAX_HEIGHT; i-- > 0;) {
-            node_ptr _next = cur->next[i].load();
-            while (_next != nullptr && _next->key_ < _k) {
-                cur = _next;
-                _next = cur->next[i].load();
-            }
-            update[i] = cur;
-        }
+        // node_ptr cur = &head;
+        // guard_ g;
+        // node_ptr update[MAX_HEIGHT];
+        // for (std::size_t i = MAX_HEIGHT; i-- > 0;) {
+        //     node_ptr _next = cur->next[i].load();
+        //     while (_next != nullptr && _next->key_ < _k) {
+        //         cur = _next;
+        //         _next = cur->next[i].load();
+        //     }
+        //     update[i] = cur;
+        // }
         
 
     }
 
+    bool find(key _k, std::vector<int>*pre, std::vector<int>*next) {
+        // unimplement
+    }
 
 
     // 返回插入节点所在的最大高度。
