@@ -1,4 +1,5 @@
 #include "epoch_manager.h"
+#include "ebr_test_support.h"
 #include <barrier>
 #include <cstdio>
 #include <cstdlib>
@@ -27,13 +28,44 @@ Node::~Node() {
     ++freed;
     if (reenter) {
         CHECK(M::try_advance_epoch());
+        M::guard nested;
         M::retire(new Node(42));
-        M::collect();
     }
 }
 
+template<class T> concept PublicCollect = requires { T::collect(); };
+template<class T> concept PublicShutdown = requires { T::shutdown(); };
+static_assert(!PublicCollect<M> && !PublicShutdown<M>);
+
+static_assert(calculate_interval(0) == 128 && calculate_interval(8) == 1024);
+static_assert(calculate_interval(32) == 4096 && calculate_interval(UINT32_MAX) == 4096);
+
+static void interval() {
+    auto* ctx = M::local().ctx;
+    for (unsigned i = 0; i < 512; ++i) { M::guard g; }
+    CHECK(M::current_epoch() == 0 && ctx->local.operation_count == 0);
+    std::latch registered(1), release(1);
+    std::thread worker([&] {
+        { M::guard g; CHECK(g.ctx->local.collect_interval == 256); }
+        registered.count_down();
+        release.wait();
+    });
+    registered.wait();
+    CHECK(M::collect_interval() == 256);
+    M::retire(new Node(1));
+    for (unsigned i = 0; i < 128; ++i) { M::guard g; }
+    CHECK(M::current_epoch() == 1 && ctx->local.collect_interval == 256);
+    release.count_down();
+    worker.join();
+    CHECK(M::collect_interval() == 128);
+    for (unsigned i = 0; i < 255; ++i) { M::guard g; }
+    CHECK(M::current_epoch() == 1 && Node::freed == 0);
+    { M::guard g; }
+    CHECK(M::current_epoch() == 2 && ctx->local.collect_interval == 128);
+    CHECK(Node::freed == 1);
+}
+
 static void basic() {
-    M::shutdown();
     auto* ctx = M::local().ctx;
     CHECK(ctx->shared.state == State::INACTIVE);
     {
@@ -50,15 +82,12 @@ static void basic() {
         M::retire(new Node(1));
     }
     CHECK(ctx->shared.state == State::INACTIVE && ctx->local.pin_count == 0);
-    for (int i = 1; i < kPinningsBetweenCollect; ++i) { M::guard g; }
+    for (unsigned i = 1; i < kBaseInterval; ++i) { M::guard g; }
     CHECK(M::current_epoch() == 1 && Node::freed == 0);
-    for (int i = 0; i < kPinningsBetweenCollect; ++i) { M::guard g; }
+    for (unsigned i = 0; i < kBaseInterval; ++i) { M::guard g; }
     CHECK(M::current_epoch() == 2 && Node::freed == 1);
     CHECK(ctx->local.operation_count == 0);
-    M::shutdown();
-    M::shutdown();
-    M::guard rebound;
-    M::retire(new Node(2));
+    CHECK(ctx->local.retired.empty());
 }
 
 static void reader() {
@@ -75,22 +104,27 @@ static void reader() {
     M::retire(head.exchange(nullptr));
     CHECK(M::try_advance_epoch());
     CHECK(!M::try_advance_epoch());
-    M::collect();
+    ebr_test::maintenance_round<M>();
     CHECK(Node::freed == 0);
     release.count_down();
     t.join();
     CHECK(M::try_advance_epoch());
-    M::collect();
+    ebr_test::maintenance_round<M>();
     CHECK(Node::freed == 1);
 }
 
 static void reentry() {
     M::retire(new Node(1, true));
-    CHECK(M::try_advance_epoch() && M::try_advance_epoch());
-    M::collect();
-    CHECK(Node::freed == 1 && M::current_epoch() == 3);
-    CHECK(M::try_advance_epoch() && M::try_advance_epoch());
-    M::collect();
+    ebr_test::maintenance_round<M>();
+    ebr_test::maintenance_round<M>();
+    // The child retired by the destructor must survive the parent's collection.
+    std::fprintf(stderr, "reentry: epoch=%llu made=%u freed=%u (expected 3, 2, 1)\n",
+                 static_cast<unsigned long long>(M::current_epoch()),
+                 Node::made.load(), Node::freed.load());
+    CHECK(M::current_epoch() == 3);
+    CHECK(Node::made == 2 && Node::freed == 1);
+    ebr_test::maintenance_round<M>();
+    ebr_test::maintenance_round<M>();
     CHECK(Node::freed == 2);
 }
 
@@ -106,6 +140,7 @@ static void churn() {
     }
     CHECK(first->shared.state == State::UNREGISTERED);
     CHECK(M::current_epoch() == 2 && Node::freed == 128);
+    ebr_test::drain_after_join<M>(1);
 }
 
 static void stress() {
@@ -131,9 +166,9 @@ static void stress() {
         for (auto& t : group) t.join();
         delete head.load();
         unsigned pending = Node::made - Node::freed;
-        M::shutdown();
+        ebr_test::drain_after_join<M>(n);
         CHECK(Node::made == Node::freed);
-        std::printf("threads=%u interval=%u created=%u pending_before_shutdown=%u\n",
+        std::printf("threads=%u interval=%u created=%u pending_before_drain=%u\n",
                     n, interval, Node::made - before, pending);
     }
 }
@@ -141,13 +176,13 @@ static void stress() {
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     std::string_view name = argv[1];
-    if (name == "basic") basic();
+    if (name == "interval") std::thread(interval).join();
+    else if (name == "basic") basic();
     else if (name == "reader") reader();
     else if (name == "reentry") reentry();
     else if (name == "churn") churn();
     else if (name == "stress") stress();
     else return 2;
-    M::shutdown();
     CHECK(Node::made == Node::freed);
     std::printf("created=%u freed=%u\n", Node::made.load(), Node::freed.load());
 }

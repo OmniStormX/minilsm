@@ -45,7 +45,6 @@ static void run(unsigned threads, unsigned trial, bool ck) {
         });
     }
     for (auto& w : workers) w.join();
-    if (!ck) M::shutdown();
     double seconds = std::chrono::duration<double>(stop - start).count();
     std::printf("%s,%u,%u,%u,%.9f,%.3f\n", ck ? "CK" : "MiniLSM", threads,
                 trial, count, seconds, count * threads / seconds / 1e6);

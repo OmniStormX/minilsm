@@ -11,17 +11,14 @@ namespace minilsm::ebr {
     constexpr int kCacheLine = 64;
     
     constexpr int kPinningsBetweenCollect = 128;
-    static constexpr uint32_t kBaseInterval = 128;
+    static constexpr uint32_t kBaseInterval = kPinningsBetweenCollect;
     static constexpr uint32_t kMaxInterval = 4096;
 
-    static uint32_t calculate_interval(uint32_t threads) {
-        return std::clamp(
-            kBaseInterval * threads,
-            kBaseInterval,
-            kMaxInterval
-        );
+    constexpr uint32_t calculate_interval(uint32_t threads) noexcept {
+        return kBaseInterval * std::clamp<uint32_t>(
+            threads, 1, kMaxInterval / kBaseInterval);
     }
-    
+
     template<typename Manager, typename RetiredNode>
     struct thread_context;
     
@@ -39,6 +36,7 @@ namespace minilsm::ebr {
         uint32_t pin_count{0};
     
         uint32_t operation_count{0}; // 操作数
+        uint32_t collect_interval{kBaseInterval};
     
         std::vector<retired_entry<RetiredNode>> retired{};
     };
@@ -82,7 +80,7 @@ namespace minilsm::ebr {
             // 设置为 global_epoch 
             uint64_t current = Manager::current_epoch();
     
-            shared.epoch.store(current, std::memory_order_relaxed);
+            shared.epoch.store(current, std::memory_order_seq_cst);
             // 原子切换。
             shared.state.store(
                 State::ACTIVE, 
@@ -102,8 +100,9 @@ namespace minilsm::ebr {
                 State::INACTIVE, 
                 std::memory_order_release
             );
-            if (local.retired.size() > 0 && ++local.operation_count >= kPinningsBetweenCollect) {
+            if (local.retired.size() > 0 && ++local.operation_count >= local.collect_interval) {
                 local.operation_count = 0;
+                local.collect_interval = Manager::collect_interval();
                 Manager::try_advance_epoch();
                 Manager::collect();
             }
@@ -117,13 +116,13 @@ namespace minilsm::ebr {
         using node_ = RetiredNode;
         using context_ = thread_context<epoch_manager<RetiredNode>, node_>;
     
-        
+        friend context_;
         // 全局 epoch 计数器
         inline static std::atomic<uint64_t> global_epoch{0}; 
     
         inline static std::atomic<context_*> head_{nullptr};
         
-        inline static std::atomic<uint32_t> thread_number;
+        inline static std::atomic<uint32_t> thread_number{0};
     
         // RAII 线程声明周期管理器。
         struct thread_guard {
@@ -133,10 +132,13 @@ namespace minilsm::ebr {
             thread_guard& operator=(const thread_guard&) = delete;
     
             thread_guard(): ctx(register_thread()) {
+                const auto n = thread_number.fetch_add(1, std::memory_order_relaxed) + 1;
+                ctx->local.collect_interval = calculate_interval(n);
             }
     
             ~thread_guard() {
                 unregister(ctx);
+                thread_number.fetch_sub(1, std::memory_order_relaxed);
             }
         };
     
@@ -199,13 +201,8 @@ namespace minilsm::ebr {
             // retired 先保留，等待后续安全后进行回收。
             ctx->shared.state.store(State::UNREGISTERED, std::memory_order_release);
         }
-    
-    
-    public:
-        epoch_manager() = delete;
-    
-        ~epoch_manager() = delete;
-    
+
+                // desperate：暂时请勿使用该函数。
         static void shutdown() {
             context_* cur = head_.exchange(
                 nullptr,
@@ -220,15 +217,51 @@ namespace minilsm::ebr {
             assert(cur->local.pin_count == 0);
             while (cur != nullptr) {
                 context_* next = cur->shared.next;
-                for (auto* garbage: cur->local.retired) {
-                    delete garbage;
+                for (const auto& garbage: cur->local.retired) {
+                    delete garbage.node;
                 }
                 delete cur;
                 cur = next;
             }
     
         }
+        
+
+        static void collect() {
+            context_* ctx = local().ctx;
+            uint64_t current = global_epoch.load(std::memory_order_acquire);
+            
+            auto& retired = ctx->local.retired;
+            if (retired.empty()) {
+                return;
+            }
     
+            if (current - retired.front().epoch < 2) {
+                return;
+            }
+    
+            std::size_t write = 0;
+            for (std::size_t i = 0; i < retired.size(); i++) {
+                if (current - retired[i].epoch >= 2) {
+                    delete retired[i].node;
+                } else {
+                    retired[write++] = retired[i];
+                }
+            }
+            retired.resize(write);
+        }
+    
+    
+    public:
+        epoch_manager() = delete;
+    
+        ~epoch_manager() = delete;
+    
+        static uint32_t collect_interval() noexcept {
+            return calculate_interval(thread_number.load(std::memory_order_relaxed));
+        }
+
+
         struct guard {
             context_* ctx;
     
@@ -281,33 +314,11 @@ namespace minilsm::ebr {
     
     
         static void retire(node_* node) {
-            local().ctx.local.retired.push_back({node, current_epoch()});
+            local().ctx->local.retired.push_back({node, current_epoch()});
         }
     
     
-        static void collect() {
-            context_* ctx = local().ctx;
-            uint64_t current = global_epoch.load(std::memory_order_acquire);
-            
-            auto& retired = ctx->local.retired;
-            if (retired.empty()) {
-                return;
-            }
-    
-            if (current - retired.front().epoch < 2) {
-                return;
-            }
-    
-            std::size_t write = 0;
-            for (std::size_t i = 0; i < retired.size(); i++) {
-                if (current - retired[i].epoch >= 2) {
-                    delete retired[i].node;
-                } else {
-                    retired[write++] = retired[i];
-                }
-            }
-            retired.resize(write);
-        }
+
     };
 }
 
