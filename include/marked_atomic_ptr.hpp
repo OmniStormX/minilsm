@@ -101,9 +101,21 @@ public:
     std::pair<bool, T*> get() {
         _marked_ptr ptr = m_ptr.load();
         return {
-            bool(ptr.bits()),
-            ptr.ptr()
+            static_cast<bool>(ptr.bits()),
+            static_cast<T*>(ptr.ptr())
         };
+    }
+
+    bool is_marked() {
+        return static_cast<bool>(m_ptr.load().bits());
+    }
+
+    T* unmarked_ptr() {
+        return static_cast<T*>(m_ptr.load() & (~BitMask));
+    }
+    
+    T* raw() {
+        return static_cast<T*>(m_ptr.load());
     }
 
     // 尝试一次打上标记，仅尝试一次，返回是否成功。
@@ -156,4 +168,6 @@ public:
     inline void store(_marked_ptr __ptr, std::memory_order __s = std::memory_order_seq_cst) noexcept {
         return m_ptr.store(__ptr, __s);
     }
+
+
 };

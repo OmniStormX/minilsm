@@ -1,0 +1,25 @@
+Completion:
+  AllScopes: Yes
+  ArgumentLists: FullPlaceholders
+  HeaderInsertion: IWYU
+
+InlayHints:
+  Enabled: Yes
+  ParameterNames: Yes
+  DeducedTypes: Yes
+  Designators: Yes
+  BlockEnd: Yes
+  TypeNameLimit: 80
+
+Hover:
+  ShowAKA: Yes
+
+Diagnostics:
+  UnusedIncludes: Strict
+
+
+CompileFlags:
+  Add:
+    - -fbracket-depth=1024
+    - -ftemplate-depth=2048
+    - -fconstexpr-depth=1024
