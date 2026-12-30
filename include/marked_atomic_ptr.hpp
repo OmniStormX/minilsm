@@ -114,7 +114,7 @@ public:
         return static_cast<T*>(m_ptr.load() & (~BitMask));
     }
     
-    T* raw() {
+    inline T* raw() const {
         return static_cast<T*>(m_ptr.load());
     }
 

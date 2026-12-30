@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include <new>
+#include <utility>
 #include <cassert>
 
 namespace minilsm::ebr {
@@ -37,6 +39,7 @@ struct alignas(kCacheLine) local_state {
     // 所以不存在线程竞态，不需要使用 atomic 字段。
     uint32_t pin_count{0};
 
+    bool collecting{false};
     uint32_t operation_count{0}; // 操作数
     uint32_t collect_interval{kBaseInterval};
 
@@ -102,11 +105,17 @@ struct thread_context {
             State::INACTIVE, 
             std::memory_order_release
         );
-        if (local.retired.size() > 0 && ++local.operation_count >= local.collect_interval) {
+
+        if (!local.collecting && ++local.operation_count >= local.collect_interval) {
             local.operation_count = 0;
             local.collect_interval = Manager::collect_interval();
-            Manager::try_advance_epoch();
-            Manager::collect();
+            if (!local.retired.empty() || Manager::has_global_garbage()) {
+                local.collecting = true;
+                Manager::try_advance_epoch();
+                Manager::collect();
+                Manager::collect_global();
+                local.collecting = false;
+            }
         }
     }
 };
@@ -119,12 +128,24 @@ private:
     using context_ = thread_context<epoch_manager<RetiredNode>, node_>;
 
     friend context_;
+
+    struct m_garbage_list {
+        uint64_t epoch{0};
+        std::vector<retired_entry<node_>> garbage;
+        std::atomic<m_garbage_list*> next;
+        m_garbage_list(std::vector<retired_entry<node_>>&&_garbage):
+            garbage(std::move(_garbage))
+        {}
+
+    };
     // 全局 epoch 计数器
     inline static std::atomic<uint64_t> global_epoch{0}; 
 
     inline static std::atomic<context_*> head_{nullptr};
     
     inline static std::atomic<uint32_t> thread_number{0};
+
+    inline static std::atomic<m_garbage_list*> m_gabage[3]{nullptr, nullptr, nullptr};
 
     // RAII 线程声明周期管理器。
     struct thread_guard {
@@ -168,10 +189,10 @@ private:
 
     
     /**
-        * @brief 尝试复用未使用的 context
-        * 
-        * @return context_* 返回 context 指针，不存在可复用指针则返回 nullptr
-        */
+    * @brief 尝试复用未使用的 context
+    *
+    * @return context_* 返回 context 指针，不存在可复用指针则返回 nullptr
+    */
     static context_* recycle() {
         context_* curr = head_.load(std::memory_order_acquire);
         
@@ -195,12 +216,15 @@ private:
         return nullptr;
     }
 
-    static void unregister(context_* ctx) {
-        // 这里相当于发布结果。
-        // UNREGISTERED -> INACTIVE 这个过程的流转。
-        // ctx->local.pin_count = 0;
+    static void unregister(context_* ctx) noexcept {
         assert(ctx->local.pin_count == 0);
-        // retired 先保留，等待后续安全后进行回收。
+        try {
+            global_garbage_push(std::move(ctx->local.retired));
+        } catch (const std::bad_alloc&) {
+            // 分配失败时 vector 尚未移动，留给下次复用该 context 的线程。
+        }
+        ctx->local.operation_count = 0;
+        // 发布后其他线程可以立即复用 ctx。
         ctx->shared.state.store(State::UNREGISTERED, std::memory_order_release);
     }
 
@@ -228,6 +252,76 @@ private:
 
     }
     
+    static void global_garbage_push(m_garbage_list* batch) noexcept {
+        uint64_t epoch = batch->epoch;
+        uint64_t index = epoch % 3;
+        m_garbage_list* old = m_gabage[index].load();
+        do {
+            batch->next.store(old);
+        } while (!m_gabage[index].compare_exchange_weak(
+            old,
+            batch
+        ));
+    }
+
+    static m_garbage_list* global_garbage_take(uint64_t index) {
+        return m_gabage[index].exchange(nullptr);
+    }
+
+    static void global_garbage_push(
+        std::vector<retired_entry<RetiredNode>>&& _v
+    ) {
+
+        // 修复空 vector 仍然创建 batch 的问题。
+        if (_v.empty()) {
+            return;
+        }
+
+        // 在移动 vector 之前获取最新的退休 epoch。
+        // 前提是 retired 按照 epoch 非递减顺序排列。
+        uint64_t epoch = _v.back().epoch;
+
+        // 具名右值引用仍然是左值表达式，
+        // 需要显式使用 std::move。
+        m_garbage_list* batch =
+            new m_garbage_list(std::move(_v));
+
+        batch->epoch = epoch;
+
+        // 调用上面的指针重载。
+        global_garbage_push(batch);
+    }
+
+    static bool has_global_garbage() noexcept {
+        for (auto& head : m_gabage) {
+            if (head.load(std::memory_order_relaxed)) return true;
+        }
+        return false;
+    }
+
+    static void collect_global() {
+        const uint64_t curr = current_epoch();
+        if (curr < 2) return;
+
+        // 线程退出时可能提交较早代际的批次，不能只看当前到期的桶。
+        for (uint64_t index = 0; index < 3; ++index) {
+            if (!m_gabage[index].load(std::memory_order_relaxed)) continue;
+            auto* batch = global_garbage_take(index);
+            while (batch != nullptr) {
+                auto* next = batch->next.load(std::memory_order_relaxed);
+                if (batch->epoch <= curr - 2) {
+                    for (const auto& entry : batch->garbage) {
+                        delete entry.node;
+                    }
+                    delete batch;
+                } else {
+                    // 保留原始退休时间。发布后不可再访问 batch。
+                    global_garbage_push(batch);
+                }
+                batch = next;
+            }
+        }
+    }
 
     static void collect() {
         context_* ctx = local().ctx;
@@ -238,19 +332,19 @@ private:
             return;
         }
 
-        if (current - retired.front().epoch < 2) {
-            return;
-        }
+        if (current < 2 || retired.front().epoch > current - 2) return;
 
+        // 析构函数可能重入 retire()，只处理本次收集开始时的条目。
+        const auto count = retired.size();
         std::size_t write = 0;
-        for (std::size_t i = 0; i < retired.size(); i++) {
-            if (current - retired[i].epoch >= 2) {
+        for (std::size_t i = 0; i < count; ++i) {
+            if (retired[i].epoch <= current - 2) {
                 delete retired[i].node;
             } else {
                 retired[write++] = retired[i];
             }
         }
-        retired.resize(write);
+        retired.erase(retired.begin() + write, retired.begin() + count);
     }
 
 

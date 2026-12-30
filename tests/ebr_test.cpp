@@ -139,7 +139,14 @@ static void churn() {
         }).join();
     }
     CHECK(first->shared.state == State::UNREGISTERED);
-    CHECK(M::current_epoch() == 2 && Node::freed == 128);
+    CHECK(first->local.retired.empty());
+    CHECK(first->local.operation_count == 0);
+    std::thread([] {
+        ebr_test::maintenance_round<M>();
+        CHECK(Node::freed == 0);
+        ebr_test::maintenance_round<M>();
+        CHECK(Node::freed == 256);
+    }).join();
     ebr_test::drain_after_join<M>(1);
 }
 

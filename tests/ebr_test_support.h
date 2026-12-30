@@ -10,7 +10,7 @@ namespace ebr_test {
 template<class Manager>
 void maintenance_round() {
     const auto& state = Manager::local().ctx->local;
-    if (state.retired.empty()) return;
+    // A read-only thread can also drain batches left by exiting threads.
     const auto remaining = state.operation_count >= state.collect_interval
         ? 1u : state.collect_interval - state.operation_count;
     for (unsigned i = 0; i < remaining; ++i) {

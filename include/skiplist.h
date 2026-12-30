@@ -2,6 +2,7 @@
 #include "marked_atomic_ptr.hpp"
 #include <concepts>
 #include <cstdint>
+#include <memory>
 #include <random>
 
 
@@ -45,7 +46,6 @@ struct skip_node {
 // 待支持的操作：
 // 1. 插入
 // 2. 删除
-// 3. 范围查询
 // 4. 获取最小元素
 // 5. 获取最大元素
 // 6. 判断某个元素是否存在
@@ -59,6 +59,7 @@ template<
 >
 class skiplist {
 private:
+    static constexpr uint32_t MAX_HEIGHT = 16;
     using node_ptr  =       skip_node<key, value>*;
     using node_     =       skip_node<key, value>;
     using guard_    =       minilsm::ebr::epoch_manager<node_>::guard;
@@ -70,101 +71,161 @@ private:
     using context_ = minilsm::ebr::thread_context<manager_, node_>;
     
     // 在数量级接近 100'000 时接近 log n 时间复杂度。
-    static constexpr uint32_t MAX_HEIGHT = 16;
+    using splice = std::array<node_ptr, MAX_HEIGHT>;
     
     double m_p = 0.5;
 
     node_ m_head;
 
+    // 保存 ebr thread local context 
+    static context_* ctx = manager_::local();
+
 public: 
-    skiplist(): m_head(MAX_HEIGHT) {
+    skiplist(): m_head(MAX_HEIGHT){
     }
 
     void set_p(double _p) {
         m_p = _p;
     }
 
+    /**
+     * @brief 插入 _k, _v 的 node
+     * 
+     * @param _k 
+     * @param _v 
+     * @return true 插入成功
+     * @return false 插入失败，即 key 已存在（直接覆盖）
+     * 插入过程发生竞争态则重试
+     */
     bool insert(key _k, value _v) {
-        // node_ptr new_node = new node_(_k, _v, random_height());
-        // node_ptr cur = &head;
-        // node_ptr update[MAX_HEIGHT];
-        // {
-        //     guard_ g;
-        //     // 注意 std::size_t 整数下溢。
-        //     for (std::size_t i = MAX_HEIGHT; i-- > 0;) {
-        //         node_ptr _next = cur->next[i].load();
-        //         while (_next != nullptr && _next->key_ < _k) {
-        //             cur = _next;
-        //             _next = cur->next[i].load();
-        //         }
-        //         update[i] = cur;
-        //     }
+        splice preds, succs;
+        int height = random_height();
+        
+        auto new_node = std::make_unique<node_>(_k, _v, height);
+
+        {
+            guard_ g;
+retry_insert_find:
+            if (find(_k, &preds, &succs)) {
+                // 存在直接返回失败。
+                return false;
+            }
+
+            new_node->next[0].store(succs[0]);
+
+            // 插入第 0 层
+            marked_ptr_ expected(succs[0], 0);
+            node_ptr raw_new_node_ptr = new_node.get();
+            marked_ptr_ desired(raw_new_node_ptr, 0);
             
-        //     for (std::size_t i = 0; i < new_node->next.size(); i++) {
-        //         new_node->next[i].store(update[i]->next[i].load());
-        //         update[i]->next[i].store(new_node);
-        //     }
-        // }
+            if (!preds[0]->next[0].compare_exchange_strong(
+                expected, desired)) {
+                goto retry_insert_find;
+            }
+            new_node.release();
+            for (int i = 1; i < raw_new_node_ptr->next.size(); i++) {
+            retry_upper_insert:
+                auto [is_marked, old_succ] = raw_new_node_ptr->next[i].get();
+                if (is_marked || succs[i]->key_ == _k) {
+                    // 插入第 0 层后，就可能又其他线程对跳表进行删除这个节点。
+                    return true;
+                }
+
+                // 后继发生变化时才需要更新。
+                if (old_succ != succs[i]) {
+
+                    marked_ptr_ old_link(old_succ, 0);
+                    marked_ptr_ new_link(succs[i], 0);
+
+                    if (!raw_new_node_ptr->next[i]
+                            .compare_exchange_strong(old_link, new_link)) {
+                        
+                        // 自身链接发生变化，重新检查删除状态。
+                        find(_k, &preds, &succs);
+                        goto retry_upper_insert;
+                    }
+                }
+
+                // raw_new_node_ptr->next[i].store(succs[i]);
+                expected = marked_ptr_(old_succ, 0);
+                desired = marked_ptr_(raw_new_node_ptr, 0);
+
+                if (!preds[i]->next[i].compare_exchange_strong(expected, desired)) {
+                    find(_k, &preds, &succs);
+                    goto retry_upper_insert;
+                }   
+
+                if (raw_new_node_ptr->next[i].get().first) {
+                    // 这里 find 是为了帮助物理删除。
+                    find(_k, &preds, &succs);
+                    return true;
+                }
+            }
+        }
+        return true;
     }
 
     bool erase(key _k) {
-        // node_ptr cur = &head;
-        // guard_ g;
-        // node_ptr update[MAX_HEIGHT];
-        // for (std::size_t i = MAX_HEIGHT; i-- > 0;) {
-        //     node_ptr _next = cur->next[i].load();
-        //     while (_next != nullptr && _next->key_ < _k) {
-        //         cur = _next;
-        //         _next = cur->next[i].load();
-        //     }
-        //     update[i] = cur;
-        // }
+    retry:
+        node_ptr pred = &m_head;
+        splice preds;
+        splice succs;
+
+        {
+            guard_ g;
+            if (!find(_k, &preds, &succs)) {
+                return false;
+            }
+
+            node_ptr cur = succs[0];
+            for (int i = static_cast<int>(cur->next.size()) - 1; i > 0; i--) {
+        retry_upper_erase:
+                pred = preds[i];
+
+                // if (is_marked) {
+                //     goto retry;
+                // }
+
+                auto [is_marked, succ] = cur->next[i].get();
+
+                if (is_marked) {
+                    // find(_k, preds, succs);
+                    // goto retry;
+                    // 这里如果并发删除，删除的一瞬间 _k 存在，那么都可能返回成功。
+                    continue;
+                }
+
+                marked_ptr_ expected(succ, false);
+                marked_ptr_ desired(succ, true);
+                if (!cur->next[i].compare_exchange_strong(expected, desired)) {
+                    goto retry_upper_erase;
+                }   
+            }
+
+        retry_bottom_erase:
+            // if(!find(_k, &preds, &succs))
+            //     return false;
+
+            auto [is_marked, succ] = cur->next[0].get();
+
+            if (is_marked || succ == nullptr) {
+                return false;
+            }
+            
+            marked_ptr_ expected(succ, false);
+            marked_ptr_ desired(succ, true);
+            if (!succ->next[0].compare_exchange_strong(expected, desired)) {
+                goto retry_bottom_erase;
+            }
+
+            find(_k, &preds, succs);
+            manager_::retire(cur);
+            return true;
+        }
         
 
     }
 
-    using splice = std::array<node_ptr, MAX_HEIGHT>;
-
-    // // 使用 find 必须在 EBR context pin 周期内。
-    // bool find(key _k, splice*preds, splice*succs) {
-    //     retry:
-    //     // 乐观锁重试。
-    //     node_ptr pred = &m_head;
-    //     for (int i = MAX_HEIGHT - 1; i >= 0; i--) {
-    //         auto [pred_marked, cur] = pred->next[i].raw();
-            
-    //         if (pred_marked) {
-    //             goto retry;
-    //         }
-            
-    //         while (cur != nullptr) {
-
-    //             auto link = cur->next[i].load();
-
-    //             bool is_marked = link.bits() != 0;
-    //             node_ptr succ = link.ptr();
-    //             if (is_marked) {
-    //                 marked_ptr_ expected(cur, 0);
-    //                 marked_ptr_ desired(succ, 0);
-                    
-    //                 if (!pred->next[i].compare_exchange_strong(expected, desired)) {
-    //                     // TODO: context 重入是否要处理
-    //                     goto retry;
-    //                 }
-    //                 cur = succ;
-    //                 continue;
-    //             }
-    //             if (!m_cmp(cur->key_, _k)) {
-    //                 break;
-    //             }
-    //             pred = cur;
-    //             cur = succ;
-    //         }
-    //         preds[i] = pred;
-    //         succs[i] = cur;
-    //     }
-    //     return succs[0] != nullptr && succs[0]->key_ == _k;
-    // }
 
     /**
      * @brief 查询 _k 元素所处的窗口，使用 find 前必须先 ctx.pin()
@@ -230,12 +291,12 @@ public:
         // 伯努利分布，用 thread_local 初始化
         static thread_local std::bernoulli_distribution coin(m_p);
         
-        int height = 0;
+        int height = 1;
         for (; height < MAX_HEIGHT && coin(rng); height++) {
         }
         return height;
     }
-    
+
 };
 
 
