@@ -3,7 +3,7 @@
 
 待完成：
 
-[ ]  skiplist 无锁实现、GC、压测。
+[x]  skiplist 无锁实现、GC、压测。
 [ ]  memtable 实现。
 [ ]  merge iterator.
 [ ]  block.
