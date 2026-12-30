@@ -1,3 +1,6 @@
+#pragma once
+#include <array>
+#include <vector>
 #include "epoch_manager.h"
 #include "marked_atomic_ptr.hpp"
 #include <concepts>
@@ -77,8 +80,6 @@ private:
 
     node_ m_head;
 
-    // 保存 ebr thread local context 
-    static context_* ctx = manager_::local();
 
 public: 
     skiplist(): m_head(MAX_HEIGHT){
@@ -88,15 +89,13 @@ public:
         m_p = _p;
     }
 
-    /**
-     * @brief 插入 _k, _v 的 node
-     * 
-     * @param _k 
-     * @param _v 
-     * @return true 插入成功
-     * @return false 插入失败，即 key 已存在（直接覆盖）
-     * 插入过程发生竞争态则重试
-     */
+    bool contains(const key& k) {
+        guard_ g;
+        splice preds, succs;
+        return find(k, &preds, &succs);
+    }
+
+    // 已存在的 key 保持原值，返回 false。
     bool insert(key _k, value _v) {
         splice preds, succs;
         int height = random_height();
@@ -123,10 +122,10 @@ retry_insert_find:
                 goto retry_insert_find;
             }
             new_node.release();
-            for (int i = 1; i < raw_new_node_ptr->next.size(); i++) {
+            for (int i = 1; i < height; i++) {
             retry_upper_insert:
                 auto [is_marked, old_succ] = raw_new_node_ptr->next[i].get();
-                if (is_marked || succs[i]->key_ == _k) {
+                if (is_marked || (succs[i] && succs[i]->key_ == _k)) {
                     // 插入第 0 层后，就可能又其他线程对跳表进行删除这个节点。
                     return true;
                 }
@@ -146,8 +145,7 @@ retry_insert_find:
                     }
                 }
 
-                // raw_new_node_ptr->next[i].store(succs[i]);
-                expected = marked_ptr_(old_succ, 0);
+                expected = marked_ptr_(succs[i], 0);
                 desired = marked_ptr_(raw_new_node_ptr, 0);
 
                 if (!preds[i]->next[i].compare_exchange_strong(expected, desired)) {
@@ -166,8 +164,6 @@ retry_insert_find:
     }
 
     bool erase(key _k) {
-    retry:
-        node_ptr pred = &m_head;
         splice preds;
         splice succs;
 
@@ -180,7 +176,6 @@ retry_insert_find:
             node_ptr cur = succs[0];
             for (int i = static_cast<int>(cur->next.size()) - 1; i > 0; i--) {
         retry_upper_erase:
-                pred = preds[i];
 
                 // if (is_marked) {
                 //     goto retry;
@@ -208,17 +203,17 @@ retry_insert_find:
 
             auto [is_marked, succ] = cur->next[0].get();
 
-            if (is_marked || succ == nullptr) {
+            if (is_marked) {
                 return false;
             }
             
             marked_ptr_ expected(succ, false);
             marked_ptr_ desired(succ, true);
-            if (!succ->next[0].compare_exchange_strong(expected, desired)) {
+            if (!cur->next[0].compare_exchange_strong(expected, desired)) {
                 goto retry_bottom_erase;
             }
 
-            find(_k, &preds, succs);
+            find(_k, &preds, &succs);
             manager_::retire(cur);
             return true;
         }
@@ -238,7 +233,7 @@ retry_insert_find:
      */
     bool find(key _k, splice*preds, splice*succs) { 
     retry:
-        node_ptr pred = &m_head, cur, succ;
+        node_ptr pred = &m_head;
 
         for (int i = MAX_HEIGHT - 1; i >= 0; i--) {
             auto [pred_is_marked, cur] = pred->next[i].get();
@@ -292,7 +287,7 @@ retry_insert_find:
         static thread_local std::bernoulli_distribution coin(m_p);
         
         int height = 1;
-        for (; height < MAX_HEIGHT && coin(rng); height++) {
+        for (; height < static_cast<int>(MAX_HEIGHT) && coin(rng); height++) {
         }
         return height;
     }

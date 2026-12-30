@@ -39,3 +39,8 @@ if(EBR_COMPARE_CK)
     target_link_libraries(ebr_ck_compare PRIVATE Threads::Threads ${CK_LIB})
     target_compile_options(ebr_ck_compare PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+add_executable(skip_gc_bench EXCLUDE_FROM_ALL skip_gc_bench.cpp)
+target_include_directories(skip_gc_bench PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_compile_options(skip_gc_bench PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(skip_gc_bench PRIVATE Threads::Threads)
