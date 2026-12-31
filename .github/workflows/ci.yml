@@ -28,17 +28,18 @@ jobs:
           cmake --build build --parallel 2
       - name: Run CTest
         id: tests
-        run: ctest --test-dir build --output-on-failure --no-tests=error --output-junit "$PWD/reports/ctest.xml"
+        run: ctest --test-dir build -LE benchmark --output-on-failure --no-tests=error --output-junit "$PWD/reports/ctest.xml"
       - name: Run Release benchmark
         id: benchmark
         if: ${{ !cancelled() }}
         run: |
-          cmake -S . -B release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-          cmake --build release --target skiplist_bench --parallel 2
-          bash docs/bench/run_ci.sh release/tests/skiplist_bench reports
           python3 -m venv "$RUNNER_TEMP/plot"
           "$RUNNER_TEMP/plot/bin/pip" install matplotlib
-          "$RUNNER_TEMP/plot/bin/python" docs/bench/plot_ci.py reports
+          cmake -S . -B release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DBENCH_REPORT_DIR="$PWD/reports" -DBENCH_PYTHON="$RUNNER_TEMP/plot/bin/python"
+          cmake --build release --target skiplist_bench --parallel 2
+          ctest --test-dir release -L benchmark --output-on-failure --no-tests=error \
+            --output-junit "$PWD/reports/benchmark.xml"
       - name: Generate report
         if: ${{ !cancelled() }}
         run: |

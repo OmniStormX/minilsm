@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <cstdint>
 
 namespace {
@@ -12,6 +13,12 @@ using List = skiplist<int, int>;
 using Manager = minilsm::ebr::epoch_manager<skip_node<int, int>>;
 using Clock = std::chrono::steady_clock;
 constexpr int count = 1 << 16;
+std::string_view selected;
+bool reported = false;
+
+bool enabled(std::string_view name) {
+    return selected.empty() || selected == name;
+}
 
 // Same xorshift64 stream and Fisher-Yates permutation as contention.rs.
 unsigned draw(uint64_t& state) {
@@ -57,6 +64,9 @@ Stats measure(const char* name, int threads, Work work) {
         total.erases += s.erases;
         total.hits += s.hits;
     }
+    // Shared-key cases still need the initial population and final cleanup.
+    if (!enabled(name)) return total;
+    reported = true;
     double seconds = std::chrono::duration<double>(*std::max_element(stop.begin(), stop.end()) -
                                                    *std::min_element(start.begin(), start.end())).count();
     int ops = count * threads;
@@ -88,10 +98,14 @@ void shared_keys(int threads, const std::vector<int>& keys) {
         };
     };
     check(measure("insert", threads, insert).inserts == count, "insert");
-    check(measure("insert_duplicate", threads, insert).inserts == 0, "duplicate");
-    check(measure("contains_hit", threads, lookup(0)).hits == count * threads, "hit");
-    check(measure("contains_miss", threads, lookup(1)).hits == 0, "miss");
-    check(measure("erase_missing", threads, erase(1)).erases == 0, "missing");
+    if (enabled("insert_duplicate"))
+        check(measure("insert_duplicate", threads, insert).inserts == 0, "duplicate");
+    if (enabled("contains_hit"))
+        check(measure("contains_hit", threads, lookup(0)).hits == count * threads, "hit");
+    if (enabled("contains_miss"))
+        check(measure("contains_miss", threads, lookup(1)).hits == 0, "miss");
+    if (enabled("erase_missing"))
+        check(measure("erase_missing", threads, erase(1)).erases == 0, "missing");
     check(measure("erase", threads, erase(0)).erases == count, "erase");
     std::thread([&] { check(lookup(0)(0).hits == 0, "after erase"); }).join();
     ebr_test::drain_after_join<Manager>(threads);
@@ -99,6 +113,7 @@ void shared_keys(int threads, const std::vector<int>& keys) {
 
 void mixed(int threads, int range, unsigned reads, unsigned seed) {
     auto label = "read" + std::to_string(reads) + "_keys" + std::to_string(range);
+    if (!enabled(label)) return;
     const char* name = label.c_str();
     List list;
     std::vector<std::vector<unsigned>> requests(threads, std::vector<unsigned>(count));
@@ -133,6 +148,7 @@ void mixed(int threads, int range, unsigned reads, unsigned seed) {
 }
 
 int main(int argc, char** argv) {
+    if (argc > 2) selected = argv[2];
     unsigned seed = 42 + (argc > 1 ? std::stoul(argv[1]) : 0);
     std::vector<int> keys(count);
     std::iota(keys.begin(), keys.end(), 1);
@@ -141,10 +157,11 @@ int main(int argc, char** argv) {
         std::swap(keys[i], keys[draw(state) % (i + 1)]);
     std::puts("operation,threads,operations,seconds,Mops_s,inserts,erases,hits");
     for (int threads : {1, 2, 4, 8, 16}) {
-        shared_keys(threads, keys);
+        if (!selected.starts_with("read")) shared_keys(threads, keys);
         for (unsigned reads : {90, 50, 10})
             for (int range : {1, 64, 4096})
                 mixed(threads, range, reads, seed);
         std::fflush(stdout);
     }
+    check(reported, "unknown workload");
 }

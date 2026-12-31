@@ -15,7 +15,7 @@ namespace minilsm::ebr {
 constexpr int kCacheLine = 64;
 
 constexpr int kPinningsBetweenCollect = 128;
-static constexpr uint32_t kBaseInterval = kPinningsBetweenCollect;
+inline constexpr uint32_t kBaseInterval = kPinningsBetweenCollect;
 static constexpr uint32_t kMaxInterval = 4096;
 
 constexpr uint32_t calculate_interval(uint32_t threads) noexcept {

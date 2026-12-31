@@ -44,3 +44,30 @@ add_executable(skip_gc_bench EXCLUDE_FROM_ALL skip_gc_bench.cpp)
 target_include_directories(skip_gc_bench PRIVATE ${PROJECT_SOURCE_DIR}/include)
 target_compile_options(skip_gc_bench PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(skip_gc_bench PRIVATE Threads::Threads)
+
+# Individual MiniLSM workloads run without Rust or Python.
+set(skiplist_cases insert insert_duplicate contains_hit contains_miss erase_missing erase)
+foreach(reads 90 50 10)
+    foreach(keys 1 64 4096)
+        list(APPEND skiplist_cases read${reads}_keys${keys})
+    endforeach()
+endforeach()
+foreach(case IN LISTS skiplist_cases)
+    add_test(NAME skiplist_${case} COMMAND skiplist_bench 0 ${case})
+    set_tests_properties(skiplist_${case} PROPERTIES
+        LABELS "benchmark;skiplist" RUN_SERIAL TRUE TIMEOUT 180)
+endforeach()
+
+# Keep the two engines in one test so alternating trials cannot be reordered.
+set(BENCH_REPORT_DIR "${CMAKE_BINARY_DIR}/reports" CACHE PATH "Benchmark output directory")
+set(BENCH_PYTHON "python3" CACHE STRING "Python with matplotlib and numpy")
+add_test(NAME skiplist_crossbeam
+    COMMAND bash docs/bench/run_ci.sh $<TARGET_FILE:skiplist_bench> "${BENCH_REPORT_DIR}"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+set_tests_properties(skiplist_crossbeam PROPERTIES
+    LABELS "benchmark;comparison" RUN_SERIAL TRUE TIMEOUT 1800
+    FIXTURES_SETUP skiplist_samples)
+add_test(NAME skiplist_charts
+    COMMAND "${BENCH_PYTHON}" "${PROJECT_SOURCE_DIR}/docs/bench/plot_ci.py" "${BENCH_REPORT_DIR}")
+set_tests_properties(skiplist_charts PROPERTIES
+    LABELS "benchmark;comparison" FIXTURES_REQUIRED skiplist_samples TIMEOUT 120)

@@ -5,9 +5,20 @@
 ```bash
 cmake -S . -B release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build release --target skiplist_bench
-bash docs/bench/run_ci.sh release/tests/skiplist_bench build/reports
-python3 docs/bench/plot_ci.py build/reports
+ctest --test-dir release -L benchmark --output-on-failure --no-tests=error
 ```
+
+CTest 将 15 个 MiniLSM 负载分别注册为独立测试，每项运行一轮，覆盖全部线程数。另有两项负责双实现对比与绘图。独立测试的数据不计入对比图。
+
+| 用途 | 命令 |
+|---|---|
+| 列出全部基准 | `ctest --test-dir release -N -L benchmark` |
+| 只运行 MiniLSM 的 15 个负载 | `ctest --test-dir release -L skiplist` |
+| 单独查看某项的 CSV | `ctest --test-dir release -V -R '^skiplist_read50_keys64$'` |
+| 只运行双实现对比与绘图 | `ctest --test-dir release -L comparison` |
+| 在已完整构建的 Debug 目录中只运行功能测试 | `ctest --test-dir build -LE benchmark` |
+
+默认输出到 `release/reports/`。配置 CMake 时可用 `-DBENCH_REPORT_DIR=路径` 和 `-DBENCH_PYTHON=解释器路径` 指定输出目录和绘图环境。单独选择绘图测试时，CTest 自动先运行采样测试。
 
 两种实现按轮次交换先后顺序。第 0 轮预热，正式测量 8 轮。每轮每个实现测试 15 种负载和 5 种线程数，共 1,200 条正式记录。计时从首个工作线程开始执行到最后一个线程完成，排除请求生成、线程创建和最终校验。共享键和混合读写图由 CI 更新，运行机器可能与独立键和 GC 基准不同。
 

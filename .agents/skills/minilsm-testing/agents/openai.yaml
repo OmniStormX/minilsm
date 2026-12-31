@@ -1,0 +1,4 @@
+interface:
+  display_name: "MiniLSM Testing"
+  short_description: "Manage MiniLSM tests, CI coverage, and documentation"
+  default_prompt: "Use $minilsm-testing to add tests to MiniLSM and verify CTest registration, GitHub Actions coverage, and related documentation."
