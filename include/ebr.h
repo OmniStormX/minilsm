@@ -25,7 +25,6 @@ public:
 
     // 尝试推进全局 epoch 
     bool try_advance() {
-        
     }
 
     // 释放满足条件的退休节点

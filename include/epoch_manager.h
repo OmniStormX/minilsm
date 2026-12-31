@@ -287,7 +287,7 @@ private:
             new m_garbage_list(std::move(_v));
 
         batch->epoch = epoch;
-
+        
         // 调用上面的指针重载。
         global_garbage_push(batch);
     }

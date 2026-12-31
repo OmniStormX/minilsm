@@ -14,14 +14,69 @@ jobs:
   test:
     name: MiniLSM CTest
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
+    outputs:
+      report: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
-      - name: Build
-        run: cmake --build build --parallel 2
-      - name: Test
-        run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Build Debug
+        run: |
+          mkdir -p reports
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+          cmake --build build --parallel 2
+      - name: Run CTest
+        id: tests
+        run: ctest --test-dir build --output-on-failure --no-tests=error --output-junit "$PWD/reports/ctest.xml"
+      - name: Run Release benchmark
+        id: benchmark
+        if: ${{ !cancelled() }}
+        run: |
+          cmake -S . -B release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build release --target skiplist_bench --parallel 2
+          bash docs/bench/run_ci.sh release/tests/skiplist_bench reports
+          python3 -m venv "$RUNNER_TEMP/plot"
+          "$RUNNER_TEMP/plot/bin/pip" install matplotlib
+          "$RUNNER_TEMP/plot/bin/python" docs/bench/plot_ci.py reports
+      - name: Generate report
+        if: ${{ !cancelled() }}
+        run: |
+          python3 .github/report.py reports "${{ steps.tests.outcome }}" "${{ steps.benchmark.outcome }}"
+          cat reports/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        if: ${{ !cancelled() }}
+        with:
+          name: test-reports
+          path: reports/
+          if-no-files-found: error
+
+  publish:
+    needs: test
+    if: ${{ success() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.test.outputs.report != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-reports
+          path: reports
+      - name: Publish benchmark charts and data
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "main has advanced, skipping outdated report"
+            exit 0
+          fi
+          cp reports/{basic.svg,mixed.svg,skiplist.csv} docs/bench/ci/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/bench/ci
+          git diff --cached --quiet && exit 0
+          git commit -m "docs: refresh CI results for ${GITHUB_SHA:0:8}"
+          git push origin HEAD:main

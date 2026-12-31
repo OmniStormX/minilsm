@@ -12,7 +12,7 @@ add_test(
 set_tests_properties(thread_test PROPERTIES
     TIMEOUT 30
 )
-foreach(target ebr_test ebr_bench ebr_interval_bench)
+foreach(target ebr_test ebr_bench ebr_interval_bench skiplist_bench)
     add_executable(${target} ${target}.cpp)
     target_include_directories(${target} PRIVATE ${PROJECT_SOURCE_DIR}/include)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
