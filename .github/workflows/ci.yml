@@ -15,12 +15,21 @@ jobs:
     name: MiniLSM CTest
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      CMAKE_GENERATOR: Ninja
+      CXX: g++-14
     outputs:
       report: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Ensure C++ module build tools are available
+        run: |
+          if ! command -v ninja || ! command -v "$CXX"; then
+            sudo apt-get update
+            sudo apt-get install -y ninja-build g++-14
+          fi
       - name: Build Debug
         run: |
           mkdir -p reports
