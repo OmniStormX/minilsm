@@ -278,12 +278,22 @@ retry_insert_find:
         return ((*succs)[0] != nullptr && (*succs)[0]->key_ == _k);
     }
 
-    std::optional<value> get(key _k) {
+    std::optional<std::pair<key, value>> get(key _k) {
         splice preds, succs;
         if (find(_k, preds, succs) == false) {
             return std::nullopt;
         }
-        return succs[0]->value_;
+        return {succs[0].key_, succs[0]->value_};
+    }
+
+
+    std::optional<std::pair<key, value>> lower_bound(key _k) {
+        splice preds, succs;
+        find(_k, &preds, &succs);
+        if (succs[0] == nullptr)
+            return std::nullopt;
+
+        return std::pair<key, value>{succs[0]->key_, succs[0]->value_};
     }
 
     // 返回插入节点所在的最大高度。

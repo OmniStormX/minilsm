@@ -14,7 +14,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_executable(minilsm 
     src/main.cpp
     src/skiplist.cpp
-    src/skipmap.cpp
 )
 
 target_sources(minilsm PRIVATE
