@@ -10,11 +10,16 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 
+
 add_executable(minilsm 
     src/main.cpp
     src/skiplist.cpp
     src/skipmap.cpp
-    src/mem_table.cpp
+)
+
+target_sources(minilsm PRIVATE
+    FILE_SET CXX_MODULES FILES
+    src/mem_table.cppm
 )
 
 target_compile_options(minilsm PRIVATE

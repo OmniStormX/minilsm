@@ -16,7 +16,7 @@ constexpr int kCacheLine = 64;
 
 constexpr int kPinningsBetweenCollect = 128;
 inline constexpr uint32_t kBaseInterval = kPinningsBetweenCollect;
-static constexpr uint32_t kMaxInterval = 4096;
+inline constexpr uint32_t kMaxInterval = 4096;
 
 constexpr uint32_t calculate_interval(uint32_t threads) noexcept {
     return kBaseInterval * std::clamp<uint32_t>(
