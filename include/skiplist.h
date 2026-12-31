@@ -278,6 +278,14 @@ retry_insert_find:
         return ((*succs)[0] != nullptr && (*succs)[0]->key_ == _k);
     }
 
+    std::optional<value> get(key _k) {
+        splice preds, succs;
+        if (find(_k, preds, succs) == false) {
+            return std::nullopt;
+        }
+        return succs[0]->value_;
+    }
+
     // 返回插入节点所在的最大高度。
     // 随机数种子线程唯一初始化。
     int random_height() {
