@@ -14,9 +14,7 @@ using namespace std::string_literals;
 
 bool expect(mem_table& table, const std::string& key,
             std::optional<std::string> expected) {
-    auto it = table.get(key);
-    std::optional<std::string> actual;
-    if (it.valid()) actual = it.get()->value_;
+    const auto actual = table.get(key);
     if (actual == expected) return true;
     auto format = [](const auto& value) {
         return value ? "'" + *value + "'" : "<missing>"s;

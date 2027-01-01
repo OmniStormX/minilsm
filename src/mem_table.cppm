@@ -10,7 +10,7 @@ import debug;
 
 
 namespace minilsm {
-    
+
 static std::atomic<uint64_t> sequence = 0;
 constexpr uint64_t sequence_max = (1ull << 54) - 1;
 
@@ -81,6 +81,10 @@ struct internal_key {
         }
         return pre;
     }
+
+    std::size_t size() {
+        return raw_.size();
+    }
 };
 
 
@@ -90,37 +94,54 @@ export class mem_table {
     using skiplist_ = skiplist<internal_key, std::string>;
 
     skiplist_ list;
+
+    std::atomic<uint32_t> approximate_size_{0};
+
 public:
+    const uint64_t sst_id;
+
+    mem_table(): sst_id(0)
+    {}
+
+    mem_table(uint64_t _sst_id): sst_id(_sst_id)
+    {}
 
     void put(std::string_view user_key, std::string value) {
         internal_key i_key = internal_key(user_key, get_seq(), OpType::TypeWrite);
+        const uint64_t bytes = i_key.size() + value.size();
         list.insert(std::move(i_key), std::move(value));
+
+        approximate_size_.fetch_add(bytes, std::memory_order_relaxed);
     }
 
-    // 删除或未命中时返回无效迭代器
-    iterator<skip_node_> get(std::string_view user_key) {
+    // 删除或未命中时返回 std::nullopt
+    std::optional<std::string> get(std::string_view user_key) {
         // 构造 key，不要更新 sequence key
         internal_key i_key = internal_key(user_key, 0, OpType::TypeWrite); 
         auto result = list.lower_bound(i_key);
         if (!result.valid()) {
-            return result;
+            return std::nullopt;
         }
         auto ptr = result.get();
         if (ptr->key_.get_optype() == OpType::TypeDelete) {
-            return iterator<skip_node_>();
+            return std::nullopt;
         }
 
         if (ptr->key_.get_value() != user_key) {
-            return iterator<skip_node_>();
+            return std::nullopt;
         }
-        return result;
+        return result.get()->value_;
     }
 
     void remove(std::string_view user_key) {
         internal_key i_key = internal_key(user_key, get_seq(), OpType::TypeDelete); 
+        const uint64_t bytes = i_key.size();
         list.insert(std::move(i_key), "");
+        approximate_size_.fetch_add(bytes, std::memory_order_relaxed);
     }
 
-    
+    std::size_t approximate_size() {
+        return approximate_size_.load(std::memory_order_relaxed);
+    }
 };
 }
