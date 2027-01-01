@@ -14,22 +14,29 @@ jobs:
   test:
     name: MiniLSM CTest
     runs-on: ubuntu-24.04
+    container: ubuntu:26.04
     timeout-minutes: 40
     env:
       CMAKE_GENERATOR: Ninja
-      CXX: g++-14
+      CC: gcc-15
+      CXX: g++-15
     outputs:
       report: ${{ steps.upload.outputs.artifact-id }}
     steps:
+      - name: Install build and benchmark tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git g++-15 ninja-build cargo python3-venv
+          python3 -m venv "$RUNNER_TEMP/cmake"
+          "$RUNNER_TEMP/cmake/bin/pip" install cmake==4.5.1
+          echo "$RUNNER_TEMP/cmake/bin" >> "$GITHUB_PATH"
+          "$CXX" --version
+          "$RUNNER_TEMP/cmake/bin/cmake" --version
+          ninja --version
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Ensure C++ module build tools are available
-        run: |
-          if ! command -v ninja || ! command -v "$CXX"; then
-            sudo apt-get update
-            sudo apt-get install -y ninja-build g++-14
-          fi
       - name: Build Debug
         run: |
           mkdir -p reports

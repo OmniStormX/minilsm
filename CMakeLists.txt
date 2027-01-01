@@ -16,6 +16,7 @@ add_executable(minilsm
     src/skiplist.cpp
 )
 
+set_target_properties(minilsm PROPERTIES CXX_SCAN_FOR_MODULES ON)
 target_sources(minilsm PRIVATE
     FILE_SET CXX_MODULES FILES
     src/mem_table.cppm
