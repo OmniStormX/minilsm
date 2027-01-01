@@ -9,53 +9,13 @@
 #include <random>
 #include <print>
 
-//  0：0
-//  1：0 --------------> 6 --------------> 10
-//  2：0 --------------> 6 -----> 8 -----> 10
-//  3：0 -----> 4 -----> 6 -----> 8 -----> 10
-template<typename T>
-concept SkiplistKey = requires(const T&a, const T& b) {
-    {a < b} -> std::convertible_to<bool>;
-    {a == b} -> std::convertible_to<bool>;
-};
-
-template<SkiplistKey key, typename value>
-struct skip_node {
-
-    using node_type = skip_node<key, value>;
-    using node_ptr = skip_node<key, value>*;
-    using marked_ptr_ = marked_ptr<node_type, 1>;
-    using atomic_marked_ptr_ = atomic_marked_ptr<node_type, 1>;
-
-    key key_{};
-    value value_{};
-    std::vector<atomic_marked_ptr_> next;
-    
-    skip_node(key _key, value _value, uint32_t _height): 
-
-        key_(_key), 
-        value_(_value),
-        next(_height)
-    {
-        for (std::size_t i = 0; i < next.size(); i++) {
-            next[i].store(nullptr);
-        }
-    }
-    
-    skip_node(uint32_t _height): 
-        next(_height)
-    {
-        for (std::size_t i = 0; i < next.size(); i++) {
-            next[i].store(nullptr);
-        }
-    }
-};  
+import skip_node;
 
 
-template<typename T>
-concept hasto02x = requires(T& a) {
-    {a.to02x()} -> std::same_as<std::string>;
-};
+import iterator;
+
+
+
 
 // skiplist：
 // 待支持的操作：
@@ -92,7 +52,6 @@ private:
 
     node_ m_head;
 
-
 public: 
     skiplist(): m_head(MAX_HEIGHT){
     }
@@ -112,12 +71,12 @@ public:
         splice preds, succs;
         int height = random_height();
         
-        auto new_node = std::make_unique<node_>(_k, _v, height);
-
+        auto new_node = std::make_unique<node_>(std::move(_k), std::move(_v), height);
+        const key& search_key = new_node->key_;
         {
             guard_ g;
 retry_insert_find:
-            if (find(_k, &preds, &succs)) {
+            if (find(new_node->key_, &preds, &succs)) {
                 // 存在直接返回失败。
                 return false;
             }
@@ -145,7 +104,7 @@ retry_insert_find:
             for (int i = 1; i < height; i++) {
             retry_upper_insert:
                 auto [is_marked, old_succ] = raw_new_node_ptr->next[i].get();
-                if (is_marked || (succs[i] && succs[i]->key_ == _k)) {
+                if (is_marked || (succs[i] && succs[i]->key_ == search_key)) {
                     // 插入第 0 层后，就可能又其他线程对跳表进行删除这个节点。
                     return true;
                 }
@@ -160,7 +119,7 @@ retry_insert_find:
                             .compare_exchange_strong(old_link, new_link)) {
                         
                         // 自身链接发生变化，重新检查删除状态。
-                        find(_k, &preds, &succs);
+                        find(search_key, &preds, &succs);
                         goto retry_upper_insert;
                     }
                 }
@@ -169,13 +128,13 @@ retry_insert_find:
                 desired = marked_ptr_(raw_new_node_ptr, 0);
 
                 if (!preds[i]->next[i].compare_exchange_strong(expected, desired)) {
-                    find(_k, &preds, &succs);
+                    find(search_key, &preds, &succs);
                     goto retry_upper_insert;
                 }   
 
                 if (raw_new_node_ptr->next[i].get().first) {
                     // 这里 find 是为了帮助物理删除。
-                    find(_k, &preds, &succs);
+                    find(search_key, &preds, &succs);
                     return true;
                 }
             }
@@ -251,7 +210,7 @@ retry_insert_find:
      * @return true 
      * @return false 
      */
-    bool find(key _k, splice*preds, splice*succs) { 
+    bool find(const key& _k, splice*preds, splice*succs) { 
     retry:
         node_ptr pred = &m_head;
 
@@ -301,6 +260,7 @@ retry_insert_find:
 
     std::optional<std::pair<key, value>> get(key _k) {
         splice preds, succs;
+        guard_ _g;
         if (find(_k, preds, succs) == false) {
             return std::nullopt;
         }
@@ -308,13 +268,14 @@ retry_insert_find:
     }
 
 
-    std::optional<std::pair<key, value>> lower_bound(key _k) {
+    iterator<node_> lower_bound(key _k) {
         splice preds, succs;
+        guard_ _g;
         find(_k, &preds, &succs);
         if (succs[0] == nullptr)
-            return std::nullopt;
+            return iterator<node_>();
 
-        return std::pair<key, value>{succs[0]->key_, succs[0]->value_};
+        return iterator<node_>(std::move(_g), succs[0]);
     }
 
     // 返回插入节点所在的最大高度。

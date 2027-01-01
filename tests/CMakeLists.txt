@@ -43,7 +43,8 @@ endif()
 add_executable(skip_gc_bench EXCLUDE_FROM_ALL skip_gc_bench.cpp)
 target_include_directories(skip_gc_bench PRIVATE ${PROJECT_SOURCE_DIR}/include)
 target_compile_options(skip_gc_bench PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(skip_gc_bench PRIVATE Threads::Threads)
+target_link_libraries(skip_gc_bench PRIVATE minilsm_skiplist Threads::Threads)
+target_link_libraries(skiplist_bench PRIVATE minilsm_skiplist)
 
 # Individual MiniLSM workloads run without Rust or Python.
 set(skiplist_cases insert insert_duplicate contains_hit contains_miss erase_missing erase)
@@ -73,15 +74,7 @@ set_tests_properties(skiplist_charts PROPERTIES
     LABELS "benchmark;comparison" FIXTURES_REQUIRED skiplist_samples TIMEOUT 120)
 
 add_executable(mem_table_test mem_table_test.cpp internal_key_test.cpp)
-target_sources(mem_table_test PRIVATE FILE_SET CXX_MODULES
-    BASE_DIRS "${PROJECT_SOURCE_DIR}/src"
-    FILES 
-    "${PROJECT_SOURCE_DIR}/src/mem_table.cppm"
-    "${PROJECT_SOURCE_DIR}/src/debug.cppm"
-    )
-set_target_properties(mem_table_test PROPERTIES CXX_SCAN_FOR_MODULES ON)
-target_include_directories(mem_table_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(mem_table_test PRIVATE Threads::Threads)
+target_link_libraries(mem_table_test PRIVATE minilsm_core Threads::Threads)
 
 function(add_mem_table_test kind case)
     add_test(NAME mem_table_${case} COMMAND mem_table_test ${case})

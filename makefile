@@ -21,5 +21,5 @@ build:
 	echo "*" >> ./build/.gitignore
 	./build/minilsm
 
-
-
+test-memtable:
+	cmake --build build --target mem_table_test && ctest --test-dir build -L mem_table --output-on-failure

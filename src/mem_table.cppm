@@ -1,8 +1,8 @@
 module;
-#include "skiplist.h"
 #include <cstring>
 #include <cassert>
-
+#include <cstdint>
+#include "skiplist.h"
 
 export module minilsm.mem_table;
 import std;
@@ -37,19 +37,16 @@ struct internal_key {
 
     internal_key(std::string_view user_key, uint64_t sequence_num, OpType op_type) {
         raw_.resize(user_key.size() + BACK_LEN);
-        if (user_key.size() > 0) {
+        int l = user_key.size();
+        if (l > 0) {
             std::memcpy(raw_.data(), user_key.data(), user_key.size());
         }
-        std::size_t l = user_key.size();
-        for (int i = 0; i < 7; i++) {
-            raw_[i + l] = static_cast<char>(sequence_num >> ((6 - i) * 8) & 0xff);
+        sequence_num = (sequence_num << 8) | static_cast<uint64_t>(op_type);
+        for (int i = 7; i >= 0; i--) {
+            raw_[i + l] = static_cast<char>(sequence_num & 0xff);
+            sequence_num >>= 8;
         }
-        raw_[7 + l] = static_cast<char>(uint8_t(op_type));
     }
-
-    // friend auto operator<=>(const internal_key& a, const internal_key& b) {
-    //     return a.raw_ <=> b.raw_;
-    // }
 
     friend bool operator==(const internal_key& a, const internal_key& b) = default;
 
@@ -71,11 +68,12 @@ struct internal_key {
         return static_cast<OpType>(raw_[raw_.size() - 1]);
     }
 
-    std::string get_value() {
-        return raw_.substr(0, raw_.size() - BACK_LEN);
+    std::string_view get_value() {
+        // return raw_.substr(0, raw_.size() - BACK_LEN);
+        return std::string_view(raw_.data(), raw_.size() - BACK_LEN);
     }
 
-    // only user in debug.
+    // only used in debug.
     std::string to02x() {
         std::string pre = raw_.substr(0, raw_.size() - BACK_LEN);
         for (int i = raw_.size() - BACK_LEN; i < raw_.size(); i++) {
@@ -84,48 +82,43 @@ struct internal_key {
         return pre;
     }
 };
+
+
 export class mem_table {
-    
+
+    using skip_node_ = skip_node<internal_key, std::string>;
     using skiplist_ = skiplist<internal_key, std::string>;
 
     skiplist_ list;
 public:
 
-    void put(std::string user_key, std::string value) {
-        internal_key i_key = internal_key(std::move(user_key), get_seq(), OpType::TypeWrite);
-        for (char ch: i_key.raw_) {
-            std::print("{:02x}", ch);
-        }
-        std::print("\n");
-        list.insert(i_key, value);
+    void put(std::string_view user_key, std::string value) {
+        internal_key i_key = internal_key(user_key, get_seq(), OpType::TypeWrite);
+        list.insert(std::move(i_key), std::move(value));
     }
 
-    // 删除或者无 >= target 均会返回 nullopt
-    std::optional<std::string> get(std::string user_key) {
+    // 删除或未命中时返回无效迭代器
+    iterator<skip_node_> get(std::string_view user_key) {
         // 构造 key，不要更新 sequence key
         internal_key i_key = internal_key(user_key, 0, OpType::TypeWrite); 
-        // std::print("get:");
-        // for (auto ch: i_key.raw_) {
-        //     std::print("{:02x}", ch);
-        // }
-        // std::print("\n");
         auto result = list.lower_bound(i_key);
-        if (result == std::nullopt) {
-            return std::nullopt;
+        if (!result.valid()) {
+            return result;
         }
-        if (result->first.get_optype() == OpType::TypeDelete) {
-            return std::nullopt;
+        auto ptr = result.get();
+        if (ptr->key_.get_optype() == OpType::TypeDelete) {
+            return iterator<skip_node_>();
         }
 
-        if (result->first.get_value() != user_key) {
-            return std::nullopt;
+        if (ptr->key_.get_value() != user_key) {
+            return iterator<skip_node_>();
         }
-        return result->second;
+        return result;
     }
 
-    void remove(std::string user_key) {
+    void remove(std::string_view user_key) {
         internal_key i_key = internal_key(user_key, get_seq(), OpType::TypeDelete); 
-        list.insert(i_key, "");
+        list.insert(std::move(i_key), "");
     }
 
     

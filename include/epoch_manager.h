@@ -361,20 +361,26 @@ public:
     struct guard {
         context_* ctx;
 
+        struct noop_t {};
+        static constexpr noop_t noop{};
+
         guard(): ctx(local().ctx) {
             ctx->pin();
         }
 
+        guard(noop_t): ctx(nullptr) {
+        }
 
         ~guard() {
-            ctx->unpin();
+            if (ctx) ctx->unpin();
         }
 
 
         guard(const guard&) = delete;
-        guard operator=(const guard&) = delete;
+        guard& operator=(const guard&) = delete;
 
-        guard(guard&&) = delete;
+        guard(guard&& other): ctx(std::exchange(other.ctx, nullptr)) {
+        }
         guard& operator=(guard&&) = delete;
     };
 

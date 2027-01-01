@@ -1,9 +1,9 @@
 # MiniLSM 与 Crossbeam 共享键基准
 
-从仓库根目录运行。需要 C++23、CMake、Rust、Cargo、GNU timeout 和安装了 Matplotlib、NumPy 的 Python 环境。
+从仓库根目录运行。CI 使用 GCC 15、CMake 4.5.1 和 Ninja 构建 C++23 模块。双实现对比与绘图还需要 Rust、Cargo、GNU timeout 和安装了 Matplotlib、NumPy 的 Python 环境。
 
 ```bash
-cmake -S . -B release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build release --target skiplist_bench
 ctest --test-dir release -L benchmark --output-on-failure --no-tests=error
 ```
