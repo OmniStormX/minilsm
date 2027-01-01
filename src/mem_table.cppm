@@ -16,7 +16,8 @@ constexpr uint64_t sequence_max = (1ull << 54) - 1;
 
 // 随着 seq 增加，得到的 seq 真实输出减少，从而最近操作的 op 最先被看到。
 uint64_t get_seq() {
-    uint64_t seq = sequence.fetch_add(1, std::memory_order_acq_rel); 
+    // 只分配唯一版本号，节点内容由跳表的链接 CAS 发布。
+    const auto seq = sequence.fetch_add(1, std::memory_order_relaxed);
     assert(seq <= sequence_max);
     return ~seq & sequence_max;
 }

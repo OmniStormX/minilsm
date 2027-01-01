@@ -31,6 +31,7 @@ struct skip_node {
 
     key key_{};
     value value_{};
+    // atomic_marked_ptr 默认构造时已将指针初始化为 nullptr。
     std::vector<atomic_marked_ptr_> next;
     
     skip_node(key&& _key, value&& _value, uint32_t _height): 
@@ -38,19 +39,11 @@ struct skip_node {
         key_(std::move(_key)), 
         value_(std::move(_value)),
         next(_height)
-    {
-        for (std::size_t i = 0; i < next.size(); i++) {
-            next[i].store(nullptr);
-        }
-    }
+    {}
     
     skip_node(uint32_t _height): 
         next(_height)
-    {
-        for (std::size_t i = 0; i < next.size(); i++) {
-            next[i].store(nullptr);
-        }
-    }
+    {}
 };  
 
 

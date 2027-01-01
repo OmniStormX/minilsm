@@ -89,7 +89,8 @@ retry_insert_find:
             //         std::println("succ node key: {}", succs[0]->key_.to02x());
             //     }
             // }
-            new_node->next[0].store(succs[0]);
+            // 第 0 层 CAS 成功前，只有当前线程能访问该节点。
+            new_node->next[0].store(succs[0], std::memory_order_relaxed);
             // 插入第 0 层
             marked_ptr_ expected(succs[0], 0);
             node_ptr raw_new_node_ptr = new_node.get();

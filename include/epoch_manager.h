@@ -132,7 +132,7 @@ private:
     struct m_garbage_list {
         uint64_t epoch{0};
         std::vector<retired_entry<node_>> garbage;
-        std::atomic<m_garbage_list*> next;
+        m_garbage_list* next = nullptr;
         m_garbage_list(std::vector<retired_entry<node_>>&&_garbage):
             garbage(std::move(_garbage))
         {}
@@ -255,17 +255,20 @@ private:
     static void global_garbage_push(m_garbage_list* batch) noexcept {
         uint64_t epoch = batch->epoch;
         uint64_t index = epoch % 3;
-        m_garbage_list* old = m_gabage[index].load();
+        m_garbage_list* old = m_gabage[index].load(std::memory_order_relaxed);
         do {
-            batch->next.store(old);
+            // 发布前独占 batch，只复制旧头指针，失败时不解引用 old。
+            batch->next = old;
         } while (!m_gabage[index].compare_exchange_weak(
-            old,
-            batch
+            old, batch,
+            std::memory_order_release,
+            std::memory_order_relaxed
         ));
     }
 
     static m_garbage_list* global_garbage_take(uint64_t index) {
-        return m_gabage[index].exchange(nullptr);
+        // 桶头只通过 RMW 修改，acquire 通过释放序列接收整条链的所有权。
+        return m_gabage[index].exchange(nullptr, std::memory_order_acquire);
     }
 
     static void global_garbage_push(
@@ -308,7 +311,7 @@ private:
             if (!m_gabage[index].load(std::memory_order_relaxed)) continue;
             auto* batch = global_garbage_take(index);
             while (batch != nullptr) {
-                auto* next = batch->next.load(std::memory_order_relaxed);
+                auto* next = batch->next;
                 if (batch->epoch <= curr - 2) {
                     for (const auto& entry : batch->garbage) {
                         delete entry.node;
