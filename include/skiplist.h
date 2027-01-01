@@ -7,12 +7,19 @@
 #include <cstdint>
 #include <memory>
 #include <random>
+#include <print>
 
 //  0：0
 //  1：0 --------------> 6 --------------> 10
 //  2：0 --------------> 6 -----> 8 -----> 10
 //  3：0 -----> 4 -----> 6 -----> 8 -----> 10
-template<std::totally_ordered key, typename value>
+template<typename T>
+concept SkiplistKey = requires(const T&a, const T& b) {
+    {a < b} -> std::convertible_to<bool>;
+    {a == b} -> std::convertible_to<bool>;
+};
+
+template<SkiplistKey key, typename value>
 struct skip_node {
 
     using node_type = skip_node<key, value>;
@@ -44,6 +51,12 @@ struct skip_node {
     }
 };  
 
+
+template<typename T>
+concept hasto02x = requires(T& a) {
+    {a.to02x()} -> std::same_as<std::string>;
+};
+
 // skiplist：
 // 待支持的操作：
 // 1. 插入
@@ -56,7 +69,7 @@ struct skip_node {
 // 9. 查询后继。
 // 10. 有序遍历索引。
 template<
-    std::totally_ordered key, 
+    SkiplistKey key, 
     typename value
 >
 class skiplist {
@@ -108,9 +121,16 @@ retry_insert_find:
                 // 存在直接返回失败。
                 return false;
             }
+            //  debug
+            // if constexpr (hasto02x<key>) 
+            // {
+            //     std::println("cur node key: {}", new_node->key_.to02x());
 
+            //     if (succs[0] != nullptr) {
+            //         std::println("succ node key: {}", succs[0]->key_.to02x());
+            //     }
+            // }
             new_node->next[0].store(succs[0]);
-
             // 插入第 0 层
             marked_ptr_ expected(succs[0], 0);
             node_ptr raw_new_node_ptr = new_node.get();
@@ -120,6 +140,7 @@ retry_insert_find:
                 expected, desired)) {
                 goto retry_insert_find;
             }
+
             new_node.release();
             for (int i = 1; i < height; i++) {
             retry_upper_insert:

@@ -71,3 +71,27 @@ add_test(NAME skiplist_charts
     COMMAND "${BENCH_PYTHON}" "${PROJECT_SOURCE_DIR}/docs/bench/plot_ci.py" "${BENCH_REPORT_DIR}")
 set_tests_properties(skiplist_charts PROPERTIES
     LABELS "benchmark;comparison" FIXTURES_REQUIRED skiplist_samples TIMEOUT 120)
+
+add_executable(mem_table_test mem_table_test.cpp internal_key_test.cpp)
+target_sources(mem_table_test PRIVATE FILE_SET CXX_MODULES
+    BASE_DIRS "${PROJECT_SOURCE_DIR}/src"
+    FILES 
+    "${PROJECT_SOURCE_DIR}/src/mem_table.cppm"
+    "${PROJECT_SOURCE_DIR}/src/debug.cppm"
+    )
+set_target_properties(mem_table_test PROPERTIES CXX_SCAN_FOR_MODULES ON)
+target_include_directories(mem_table_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(mem_table_test PRIVATE Threads::Threads)
+
+function(add_mem_table_test kind case)
+    add_test(NAME mem_table_${case} COMMAND mem_table_test ${case})
+    set_tests_properties(mem_table_${case} PROPERTIES
+        LABELS "mem_table;${kind}" TIMEOUT 30)
+endfunction()
+
+foreach(case internal_key_order missing roundtrip empty binary overwrite remove reinsert)
+    add_mem_table_test(unit ${case})
+endforeach()
+foreach(case neighbors binary_prefix isolation mixed)
+    add_mem_table_test(integration ${case})
+endforeach()

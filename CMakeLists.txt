@@ -19,6 +19,7 @@ add_executable(minilsm
 target_sources(minilsm PRIVATE
     FILE_SET CXX_MODULES FILES
     src/mem_table.cppm
+    src/debug.cppm
 )
 
 target_compile_options(minilsm PRIVATE
