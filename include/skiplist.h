@@ -56,6 +56,17 @@ public:
     skiplist(): m_head(MAX_HEIGHT){
     }
 
+    // 调用方须先结束对本表的所有访问，包括迭代器的使用。
+    ~skiplist() {
+        // 第 0 层包含所有仍在表内的节点，已摘链的节点由 EBR 回收。
+        node_ptr cur = m_head.next[0].get().second;
+        while (cur != nullptr) {
+            node_ptr next = cur->next[0].get().second;
+            delete cur;
+            cur = next;
+        }
+    }
+
     void set_p(double _p) {
         m_p = _p;
     }
